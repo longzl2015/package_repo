@@ -148,21 +148,19 @@ jobs:
 
       # 6. 免费账户只保留最新: 构建成功后先删除旧的 dsh-desktop-dmg Artifact
       - name: 删除旧 Artifact
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const repo = context.repo;
-            const name = 'dsh-desktop-dmg';
-            const artifacts = await github.paginate(github.rest.actions.listArtifacts, {
-              ...repo,
-              name,
-              per_page: 100,
-            });
-            for (const a of artifacts) {
-              if (a.expired) continue;
-              core.info(`删除旧 Artifact: ${a.name} #${a.id} (${a.created_at})`);
-              await github.rest.actions.deleteArtifact({ ...repo, artifact_id: a.id });
-            }
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api --paginate -H "Accept: application/vnd.github+json" \
+            "repos/{owner}/{repo}/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name == "dsh-desktop-dmg" and .expired == false) | .id' \
+          | while read -r id; do
+              echo "删除旧 Artifact #$id"
+              gh api -X DELETE "repos/{owner}/{repo}/actions/artifacts/$id"
+            done
+          echo "旧 Artifact 清理完成"
 
       # 7. 上传本次产物
       - name: 上传 Artifact
