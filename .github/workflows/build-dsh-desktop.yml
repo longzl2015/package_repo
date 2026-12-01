@@ -31,12 +31,12 @@ concurrency:
 
 env:
   UPSTREAM_REPO: deepseek-ai/deepseek-harness
-  # arm64 = Apple Silicon; 如需 Intel 改为 mac-x64
-  MAC_TARGET: mac-arm64
+  # arch = arm64 (Apple Silicon) 或 x64 (Intel); 对应脚本 package:desktop:mac:<arch>:unsigned
+  MAC_ARCH: arm64
 
 jobs:
   build:
-    runs-on: macos-15   # Apple Silicon runner, 对应 mac-arm64 目标
+    runs-on: macos-15   # Apple Silicon runner, 对应 arm64 目标
     timeout-minutes: 90
 
     steps:
@@ -124,14 +124,14 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$DSH_DESKTOP_PACKAGE_CACHE_DIR"
-          pnpm run "package:desktop:${MAC_TARGET}:unsigned"
+          pnpm run "package:desktop:mac:${MAC_ARCH}:unsigned"
 
       # 5. 定位产物并生成校验和
       - name: 收集产物并生成校验和
         id: artifacts
         run: |
           set -euo pipefail
-          ART_DIR="upstream/apps/desktop/.desktop-build/targets/${MAC_TARGET}/unsigned-artifacts"
+          ART_DIR="upstream/apps/desktop/.desktop-build/targets/mac-${MAC_ARCH}/unsigned-artifacts"
           DMG=$(find "$ART_DIR" -name '*.dmg' -print -quit)
           if [ -z "$DMG" ]; then
             echo "::error::未在 $ART_DIR 下找到 DMG 产物"
@@ -182,7 +182,7 @@ jobs:
             echo "### DeepSeek Harness Desktop DMG 构建完成"
             echo ""
             echo "- 上游 tag: \`${{ steps.tag.outputs.name }}\`"
-            echo "- 目标: ${MAC_TARGET} (未签名, 首次打开需在 系统设置 → 隐私与安全性 中放行)"
+            echo "- 目标: mac-${MAC_ARCH} (未签名, 首次打开需在 系统设置 → 隐私与安全性 中放行)"
             echo "- Artifact: \`dsh-desktop-dmg\` (免费账户只保留最新一次运行)"
             echo ""
             echo "从本页面底部 **Artifacts** 区域下载。"
