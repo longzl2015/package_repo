@@ -1,0 +1,44 @@
+.github/workflows/build-dsh-desktop.yml
+  77d22d4914f76273 151-163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.0.8",
+  "base_commit_sha": "85a583f6cb9cfae2ba98ec829c0c53c5fef293c1",
+  "prompts": {
+    "77d22d4914f76273": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3d4a9051-148d-4e1c-86c0-d6476ce34281",
+        "model": "group/glm-5.3"
+      },
+      "human_author": "zhoulong <zhoulong@cmhi.chinamobile.com>",
+      "messages": [],
+      "total_additions": 13,
+      "total_deletions": 15,
+      "accepted_lines": 13,
+      "overriden_lines": 0
+    }
+  },
+  "commit_stats": {
+    "git_diff_added_lines": 13,
+    "git_diff_deleted_lines": 15,
+    "ai_additions": 13,
+    "ai_accepted": 13,
+    "BYMC": 0,
+    "mixed_additions": 0,
+    "BYAC": 13,
+    "BYRC": 0,
+    "per_file": {
+      ".github/workflows/build-dsh-desktop.yml": {
+        "BYMC": [],
+        "BYAC": [
+          "151-163"
+        ],
+        "BYRC": []
+      }
+    }
+  },
+  "commit_timestamp": 1796108965,
+  "requirement_id": ""
+}
