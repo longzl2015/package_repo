@@ -1,0 +1,189 @@
+name: Build DeepSeek Harness Desktop DMG (latest tag)
+
+# 自动打包上游 deepseek-ai/deepseek-harness 的最新 tag, 仅编译 macOS DMG。
+# 免费账户策略: Artifact 主动只保留最新一次运行的产物。
+
+on:
+  # 定时触发, UTC 01:30 = 北京时间 09:30, 每天检查上游是否有新 tag
+  schedule:
+    - cron: "30 1 * * *"
+  # 手动触发, 可选指定要打包的 tag (留空自动取最新)
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要打包的上游 tag (留空自动取最新)"
+        required: false
+        default: ""
+  # 工作流文件有改动推送时跑一次, 顺带验证流程可用
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-dsh-desktop.yml"
+      - ".github/scripts/latest_upstream_tag.py"
+
+permissions:
+  actions: write   # 用于删除旧 Artifact (只保留最新)
+  contents: read
+
+concurrency:
+  group: build-dsh-desktop
+  cancel-in-progress: true
+
+env:
+  UPSTREAM_REPO: deepseek-ai/deepseek-harness
+  # arm64 = Apple Silicon; 如需 Intel 改为 mac-x64
+  MAC_TARGET: mac-arm64
+
+jobs:
+  build:
+    runs-on: macos-15   # Apple Silicon runner, 对应 mac-arm64 目标
+    timeout-minutes: 90
+
+    steps:
+      # 1. 先检出本仓库, 拿到 .github/scripts/ 下的辅助脚本
+      - name: 检出本仓库
+        uses: actions/checkout@v4
+
+      - name: 解析上游最新 tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || '' }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_TAG" ]; then
+            echo "手动指定 tag: $INPUT_TAG"
+            echo "name=$INPUT_TAG" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "获取上游 $UPSTREAM_REPO 的 tag 列表..."
+          LATEST=$(git ls-remote --tags --refs "https://github.com/$UPSTREAM_REPO.git" \
+            | awk '{print $2}' \
+            | sed 's|^refs/tags/||' \
+            | python3 .github/scripts/latest_upstream_tag.py)
+          if [ -z "$LATEST" ]; then
+            echo "::error::未能解析出最新的 dsh-v* tag"
+            exit 1
+          fi
+          echo "最新 tag: $LATEST"
+          echo "name=$LATEST" >> "$GITHUB_OUTPUT"
+
+      # 2. 检出上游仓库对应 tag
+      - name: 检出上游 ${{ steps.tag.outputs.name }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM_REPO }}
+          ref: ${{ steps.tag.outputs.name }}
+          path: upstream
+          fetch-depth: 1
+
+      # 3. 安装工具链 (pnpm 版本动态读取上游 packageManager 字段, 避免上游升级后写死失效)
+      - name: 读取上游锁定的 pnpm 版本
+        id: pnpmver
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          LOCKED=$(sed -n 's/.*"packageManager"[[:space:]]*:[[:space:]]*"pnpm@\([0-9][^" +]*\).*/\1/p' package.json | head -n 1)
+          if [ -z "$LOCKED" ]; then
+            echo "未解析到 packageManager 字段, 使用大版本 11 兜底"
+            LOCKED="11"
+          fi
+          echo "上游锁定 pnpm 版本: $LOCKED"
+          echo "version=$LOCKED" >> "$GITHUB_OUTPUT"
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ steps.pnpmver.outputs.version }}
+          standalone: true
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: upstream/pnpm-lock.yaml
+
+      - name: 安装依赖
+        working-directory: upstream
+        run: pnpm install --frozen-lockfile
+
+      # 3.5 构建缓存: 复用 Electron 归档下载与运行时准备缓存 (免费账户可用 cache, 加速后续构建)
+      - name: 缓存构建下载
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/dsh-package-cache
+          key: dsh-desktop-build-${{ steps.tag.outputs.name }}
+          restore-keys: |
+            dsh-desktop-build-
+
+      # 4. 打包 (未签名模式: 无需 Apple 开发者账号/证书/公证)
+      - name: 打包 macOS DMG (未签名)
+        working-directory: upstream
+        env:
+          DSH_DESKTOP_PACKAGE_CACHE_DIR: ${{ runner.temp }}/dsh-package-cache
+        run: |
+          set -euo pipefail
+          mkdir -p "$DSH_DESKTOP_PACKAGE_CACHE_DIR"
+          pnpm run "package:desktop:${MAC_TARGET}:unsigned"
+
+      # 5. 定位产物并生成校验和
+      - name: 收集产物并生成校验和
+        id: artifacts
+        run: |
+          set -euo pipefail
+          ART_DIR="upstream/apps/desktop/.desktop-build/targets/${MAC_TARGET}/unsigned-artifacts"
+          DMG=$(find "$ART_DIR" -name '*.dmg' -print -quit)
+          if [ -z "$DMG" ]; then
+            echo "::error::未在 $ART_DIR 下找到 DMG 产物"
+            exit 1
+          fi
+          echo "DMG 产物: $DMG"
+          DMG_DIR=$(dirname "$DMG")
+          (
+            cd "$DMG_DIR"
+            shasum -a 256 -- *.dmg > checksums.sha256
+            cat checksums.sha256
+          )
+          echo "path=$DMG_DIR" >> "$GITHUB_OUTPUT"
+
+      # 6. 免费账户只保留最新: 构建成功后先删除旧的 dsh-desktop-dmg Artifact
+      - name: 删除旧 Artifact
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const repo = context.repo;
+            const name = 'dsh-desktop-dmg';
+            const artifacts = await github.paginate(github.rest.actions.listArtifacts, {
+              ...repo,
+              name,
+              per_page: 100,
+            });
+            for (const a of artifacts) {
+              if (a.expired) continue;
+              core.info(`删除旧 Artifact: ${a.name} #${a.id} (${a.created_at})`);
+              await github.rest.actions.deleteArtifact({ ...repo, artifact_id: a.id });
+            }
+
+      # 7. 上传本次产物
+      - name: 上传 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-desktop-dmg
+          path: |
+            ${{ steps.artifacts.outputs.path }}/*.dmg
+            ${{ steps.artifacts.outputs.path }}/checksums.sha256
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0   # DMG 本身已压缩, 不再二次压缩
+
+      - name: 构建摘要
+        run: |
+          {
+            echo "### DeepSeek Harness Desktop DMG 构建完成"
+            echo ""
+            echo "- 上游 tag: \`${{ steps.tag.outputs.name }}\`"
+            echo "- 目标: ${MAC_TARGET} (未签名, 首次打开需在 系统设置 → 隐私与安全性 中放行)"
+            echo "- Artifact: \`dsh-desktop-dmg\` (免费账户只保留最新一次运行)"
+            echo ""
+            echo "从本页面底部 **Artifacts** 区域下载。"
+          } >> "$GITHUB_STEP_SUMMARY"
