@@ -76,6 +76,24 @@ jobs:
           path: upstream
           fetch-depth: 1
 
+      # 2.5 放宽 Office 转换默认超时: smoke 测试在冷 runner 上首次 LibreOffice 转换
+      # (引擎初始化 + 全量字体扫描) 偶发超过上游默认的 60s, 导致整个构建失败
+      # (dsh-v0.2.3-alpha.3 于 2026-12-02 的定时构建因此失败, 同 tag 12-01 却成功)。
+      # 上游无环境变量开关, 故直接改源码默认值; 该补丁会进入产出的 DMG,
+      # 对个人未签名构建可接受 (转换超时上限 60s -> 600s)。
+      - name: 放宽 Office 转换默认超时 (60s → 600s)
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          FILE=packages/document/office-kit/src/index.ts
+          if grep -qF 'timeoutMs: z.natural().min(1).max(2_147_483_647).default(60_000)' "$FILE"; then
+            perl -pi -e 's/timeoutMs: z\.natural\(\)\.min\(1\)\.max\(2_147_483_647\)\.default\(60_000\)/timeoutMs: z.natural().min(1).max(2_147_483_647).default(600_000)/' "$FILE"
+            echo "已将 $FILE 的 timeoutMs 默认值从 60s 提高到 600s"
+            grep -n "default(600_000)" "$FILE"
+          else
+            echo "::warning::未在上游 $FILE 找到 timeoutMs 默认 60_000, 跳过补丁 (上游可能已调整默认值)"
+          fi
+
       # 3. 安装工具链 (pnpm 版本动态读取上游 packageManager 字段, 避免上游升级后写死失效)
       - name: 读取上游锁定的 pnpm 版本
         id: pnpmver
